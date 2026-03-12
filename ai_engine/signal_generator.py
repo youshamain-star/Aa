@@ -1,8 +1,8 @@
 """
-AI Signal Engine - uses LLMs and news to evaluate market probabilities.
+AI Signal Engine - uses LLMs, news, and analyst recommendations to evaluate markets.
 
-Pulls recent news, analyzes events, and generates probability estimates
-that may differ from the market's implied probability.
+Pulls recent news, searches for analyst opinions, and generates probability
+estimates that may differ from the market's implied probability.
 """
 import json
 import logging
@@ -30,11 +30,14 @@ class AISignal:
 
 
 class AISignalEngine:
-    """Generates probability signals using LLMs and news data."""
+    """Generates probability signals using LLMs, news, and analyst opinions."""
 
     SYSTEM_PROMPT = """You are a quantitative analyst evaluating prediction markets.
-Given a market question, current probability, and recent news, estimate the TRUE probability
-of the event occurring. Be calibrated and precise.
+Given a market question, current probability, recent news, and analyst recommendations,
+estimate the TRUE probability of the event occurring. Be calibrated and precise.
+
+Pay special attention to forecasts from recognized analysts, forecasters, and domain experts.
+Their predictions should carry significant weight in your estimate.
 
 Respond ONLY with valid JSON in this exact format:
 {
@@ -71,7 +74,9 @@ Respond ONLY with valid JSON in this exact format:
             if not news_context:
                 news_context = await self._fetch_news(market.question)
 
-            prompt = self._build_prompt(market, news_context)
+            analyst_opinions = await self._search_analyst_opinions(market.question)
+
+            prompt = self._build_prompt(market, news_context, analyst_opinions)
             response = await self._call_llm(prompt)
 
             if response is None:
@@ -104,13 +109,42 @@ Respond ONLY with valid JSON in this exact format:
                 signals.append(signal)
         return signals
 
+    async def _search_analyst_opinions(self, question: str) -> str:
+        """Search the web for analyst recommendations on this market topic."""
+        if not self.config.serpapi_key:
+            return "No analyst search available (SERPAPI_KEY not configured)."
+
+        try:
+            search_query = f"{question} analyst prediction recommendation"
+            resp = await self._http.get(
+                "https://serpapi.com/search.json",
+                params={
+                    "q": search_query,
+                    "api_key": self.config.serpapi_key,
+                    "num": 5,
+                },
+            )
+            resp.raise_for_status()
+            data = resp.json()
+
+            results = []
+            for r in data.get("organic_results", [])[:5]:
+                title = r.get("title", "")
+                snippet = r.get("snippet", "")
+                source = r.get("displayed_link", "")
+                results.append(f"- [{source}] {title}: {snippet}")
+
+            return "\n".join(results) if results else "No analyst opinions found."
+        except httpx.HTTPError as e:
+            logger.warning(f"Analyst search failed: {e}")
+            return "Analyst search unavailable."
+
     async def _fetch_news(self, query: str) -> str:
         """Fetch recent news related to a market question."""
         if not self.config.news_api_key:
             return "No news data available."
 
         try:
-            # Use NewsAPI or similar
             search_terms = " ".join(query.split()[:8])
             resp = await self._http.get(
                 "https://newsapi.org/v2/everything",
@@ -135,7 +169,7 @@ Respond ONLY with valid JSON in this exact format:
             logger.warning(f"News fetch failed: {e}")
             return "News fetch failed."
 
-    def _build_prompt(self, market: MarketData, news: str) -> str:
+    def _build_prompt(self, market: MarketData, news: str, analyst_opinions: str = "") -> str:
         return f"""Evaluate this prediction market:
 
 Question: {market.question}
@@ -149,6 +183,10 @@ Liquidity: ${market.liquidity_usd:,.0f}
 Recent News:
 {news}
 
+Analyst Recommendations (from web search):
+{analyst_opinions}
+
+Give extra weight to predictions from recognized analysts and domain experts.
 Estimate the TRUE probability that the YES outcome occurs.
 Focus on whether the market is mispricing this event.
 Respond with JSON only."""

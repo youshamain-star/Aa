@@ -1,11 +1,10 @@
 """
-Backtesting engine - simulates the micro-bet strategy on historical data.
+Backtesting engine - simulates the trending-bet strategy on synthetic data.
 
 Produces performance metrics: Sharpe ratio, win rate, max drawdown,
 profit factor, and ROI.
 """
 import logging
-import random
 from dataclasses import dataclass, field
 from typing import Optional
 
@@ -26,6 +25,8 @@ class SimulatedMarket:
     market_probability: float
     true_probability: float
     liquidity_usd: float
+    volume_24h: float = 0.0
+    hours_to_expiry: float = 12.0
     resolved: bool = False
     outcome_occurred: bool = False
 
@@ -63,7 +64,7 @@ class BacktestResult:
 
 
 class BacktestEngine:
-    """Simulates the long-shot micro-bet strategy."""
+    """Simulates the trending-bet strategy."""
 
     def __init__(self, config: Optional[StrategyConfig] = None):
         if config is None:
@@ -80,34 +81,40 @@ class BacktestEngine:
         """
         Generate synthetic markets for backtesting.
 
-        Creates a mix of markets with varying degrees of mispricing.
+        Creates trending high-volume markets with moderate probabilities
+        and short expiry times.
         """
         rng = np.random.default_rng(seed)
         markets = []
 
         for i in range(n_markets):
-            # Market probability (what the market thinks)
-            # Bias toward low probabilities to create long-shot opportunities
-            market_prob = rng.beta(0.5, 30)  # mostly very low probabilities
-            market_prob = max(market_prob, 0.001)
+            # Market probability centered around 50% (trending markets)
+            market_prob = rng.beta(2, 2)
+            market_prob = np.clip(market_prob, 0.05, 0.95)
 
-            # True probability (some markets are mispriced)
-            # Add noise: sometimes true prob is higher, sometimes lower
-            noise = rng.normal(0, 0.3)
-            true_prob = market_prob * (1 + noise)
-            true_prob = np.clip(true_prob, 0.001, 0.999)
+            # True probability with mispricing noise
+            noise = rng.normal(0, 0.15)
+            true_prob = market_prob + noise
+            true_prob = np.clip(true_prob, 0.01, 0.99)
 
-            liquidity = rng.lognormal(7, 1.5)  # range roughly $100 - $50000
+            # High volume (trending markets)
+            volume = rng.lognormal(14, 1.0)  # centered ~$1.2M
+            liquidity = rng.lognormal(10, 1.5)
+
+            # Short expiry (0-48 hours, most within 24h)
+            hours_to_expiry = rng.exponential(12)
 
             # Resolve based on true probability
             outcome_occurred = rng.random() < true_prob
 
             markets.append(SimulatedMarket(
                 condition_id=f"sim_{i:05d}",
-                question=f"Simulated event #{i}",
+                question=f"Simulated trending event #{i}",
                 market_probability=float(market_prob),
                 true_probability=float(true_prob),
                 liquidity_usd=float(liquidity),
+                volume_24h=float(volume),
+                hours_to_expiry=float(hours_to_expiry),
                 resolved=True,
                 outcome_occurred=bool(outcome_occurred),
             ))
@@ -117,14 +124,14 @@ class BacktestEngine:
     def run(
         self,
         markets: list[SimulatedMarket],
-        initial_bankroll: float = 1000.0,
+        initial_bankroll: float = 10.0,
         use_ai_signal: bool = False,
     ) -> BacktestResult:
         """
         Run the backtest simulation.
 
-        Iterates through markets, applies filters, sizes bets, and
-        simulates outcomes.
+        Iterates through markets, applies volume/expiry filters, sizes bets,
+        and simulates outcomes.
         """
         risk_mgr = RiskManager(self.config)
         risk_mgr.state.current_bankroll = initial_bankroll
@@ -144,23 +151,19 @@ class BacktestEngine:
                 logger.info(f"Backtest stopped at market {idx}: {reason}")
                 break
 
-            # Filter: only trade low-probability markets
-            if market.market_probability > self.config.max_probability:
+            # Filter: volume and expiry
+            if market.volume_24h < self.config.min_volume_usd:
                 continue
 
-            payout_multiple = 1.0 / market.market_probability
-            if payout_multiple < self.config.min_payout_multiple:
-                continue
-
-            if market.liquidity_usd < self.config.min_liquidity_usd:
+            if market.hours_to_expiry > self.config.max_hours_to_expiry:
                 continue
 
             # Model probability: use true prob with noise (simulates imperfect AI)
             if use_ai_signal:
-                model_prob = market.true_probability * np.random.uniform(0.7, 1.3)
-                model_prob = np.clip(model_prob, 0.001, 0.999)
+                model_prob = market.true_probability * np.random.uniform(0.8, 1.2)
+                model_prob = np.clip(model_prob, 0.01, 0.99)
             else:
-                model_prob = market.market_probability * 1.5  # naive edge assumption
+                model_prob = market.market_probability * 1.1  # slight edge assumption
 
             # EV calculation
             ev_result = self.ev_calc.calculate(
@@ -186,6 +189,7 @@ class BacktestEngine:
 
             cost = bet_size.recommended_size
             shares = cost / market.market_probability
+            payout_multiple = 1.0 / market.market_probability
 
             # Record trade
             risk_mgr.record_trade(market.condition_id, cost)
@@ -324,7 +328,7 @@ class BacktestEngine:
         print(f"  Max Drawdown:        {result.max_drawdown_pct:.2f}%")
         print(f"  Profit Factor:       {result.profit_factor:.3f}")
         print("-" * 60)
-        print(f"  Initial Bankroll:    $1,000.00")
+        print(f"  Initial Bankroll:    ${result.equity_curve[0]:.2f}")
         print(f"  Final Bankroll:      ${result.final_bankroll:.2f}")
         print(f"  Peak Bankroll:       ${result.peak_bankroll:.2f}")
         print("=" * 60 + "\n")

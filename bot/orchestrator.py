@@ -22,6 +22,7 @@ from config.settings import AppConfig
 from database.engine import get_session
 from database.models import Market, Trade, Signal, TradeStatus, TradeDirection, SignalType
 from execution.order_executor import OrderExecutor, OrderRequest, OrderSide
+from monitoring.dashboard import log_trade, log_activity, log_cycle
 from strategy.bet_sizer import BetSizer
 from strategy.ev_calculator import EVCalculator
 from strategy.market_filter import MarketFilter
@@ -83,16 +84,22 @@ class TradingBot:
             return []
 
         # 2. Scan markets
+        log_activity(f"Cycle {self._cycle_count}: Scanning markets...")
         markets = await self.scanner.fetch_active_markets(limit=500)
         if not markets:
             logger.warning("No markets fetched")
+            log_activity("No markets fetched from Polymarket", "warning")
             return []
+        log_activity(f"Fetched {len(markets)} active markets")
 
         # 3. Filter for long-shot opportunities
         opportunities = self.market_filter.filter_markets(markets)
         if not opportunities:
             logger.info("No qualifying opportunities found")
+            log_activity("No trending opportunities this cycle")
+            log_cycle(0)
             return []
+        log_activity(f"Found {len(opportunities)} trending opportunities")
 
         # 4. Generate AI signals for top opportunities
         opp_markets = [opp.market for opp in opportunities[:20]]
@@ -114,7 +121,7 @@ class TradingBot:
                 model_prob = signal.model_probability
             else:
                 # Without AI signal, use a conservative estimate
-                model_prob = opp.probability * 1.5  # assume slight mispricing
+                model_prob = opp.probability * 1.1  # assume slight mispricing
 
             # Calculate EV
             ev_result = self.ev_calculator.calculate(
@@ -170,6 +177,23 @@ class TradingBot:
                 if trade:
                     trades_placed.append(trade)
 
+                log_trade({
+                    "time": datetime.now(timezone.utc).strftime("%H:%M:%S"),
+                    "question": opp.market.question[:80] if opp.market.question else "",
+                    "condition_id": opp.market.condition_id,
+                    "outcome": opp.outcome,
+                    "cost": round(bet_size.recommended_size, 2),
+                    "payout_multiple": round(opp.payout_multiple, 1),
+                    "ev": round(ev_result.expected_value, 4),
+                    "model_prob": round(model_prob, 4),
+                    "market_prob": round(opp.probability, 4),
+                })
+                log_activity(
+                    f"TRADE: {opp.outcome.upper()} ${bet_size.recommended_size:.2f} @ "
+                    f"{opp.probability:.4f} | {opp.payout_multiple:.0f}x | "
+                    f"EV:{ev_result.expected_value:+.4f}"
+                )
+
                 logger.info(
                     f"TRADE: {opp.outcome.upper()} on '{opp.market.question[:60]}' | "
                     f"${bet_size.recommended_size:.2f} @ {opp.probability:.4f} | "
@@ -178,6 +202,11 @@ class TradingBot:
                 )
 
         elapsed = (datetime.now(timezone.utc) - cycle_start).total_seconds()
+        log_cycle(len(opportunities))
+        log_activity(
+            f"Cycle {self._cycle_count} done: {len(trades_placed)} trades in {elapsed:.1f}s | "
+            f"Bankroll: ${self.risk_manager.state.current_bankroll:.2f}"
+        )
         logger.info(
             f"=== Cycle {self._cycle_count} complete: "
             f"{len(trades_placed)} trades in {elapsed:.1f}s | "

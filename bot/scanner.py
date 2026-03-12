@@ -117,10 +117,21 @@ class MarketScanner:
         """Parse raw API response into MarketData."""
         try:
             tokens = raw.get("tokens", [])
-            if len(tokens) < 2:
+            if len(tokens) >= 2:
+                yes_token = tokens[0].get("token_id", "")
+                no_token = tokens[1].get("token_id", "")
+                prob_yes = float(tokens[0].get("price", 0.5))
+                prob_no = float(tokens[1].get("price", 0.5))
+            else:
+                # Parse clobTokenIds (can be string or list)
                 clob_tokens = raw.get("clobTokenIds", "")
                 if isinstance(clob_tokens, str):
-                    token_ids = [t.strip() for t in clob_tokens.split(",") if t.strip()]
+                    # Handle JSON array string like '["id1","id2"]' or comma-separated
+                    import json as _json
+                    try:
+                        token_ids = _json.loads(clob_tokens) if clob_tokens.startswith("[") else [t.strip().strip('"') for t in clob_tokens.split(",") if t.strip()]
+                    except (ValueError, TypeError):
+                        token_ids = [t.strip().strip('"') for t in clob_tokens.split(",") if t.strip()]
                 elif isinstance(clob_tokens, list):
                     token_ids = clob_tokens
                 else:
@@ -129,13 +140,21 @@ class MarketScanner:
                     return None
                 yes_token = token_ids[0]
                 no_token = token_ids[1]
-                prob_yes = float(raw.get("outcomePrices", "0.5,0.5").split(",")[0])
-                prob_no = 1 - prob_yes
-            else:
-                yes_token = tokens[0].get("token_id", "")
-                no_token = tokens[1].get("token_id", "")
-                prob_yes = float(tokens[0].get("price", 0.5))
-                prob_no = float(tokens[1].get("price", 0.5))
+
+                # Parse outcomePrices (can be JSON array string or comma-separated)
+                outcome_prices = raw.get("outcomePrices", "")
+                if isinstance(outcome_prices, list):
+                    prices = [float(p) for p in outcome_prices]
+                elif isinstance(outcome_prices, str) and outcome_prices:
+                    import json as _json
+                    try:
+                        prices = [float(p) for p in _json.loads(outcome_prices)]
+                    except (ValueError, TypeError):
+                        prices = [float(p) for p in outcome_prices.split(",")]
+                else:
+                    prices = [0.5, 0.5]
+                prob_yes = prices[0] if len(prices) > 0 else 0.5
+                prob_no = prices[1] if len(prices) > 1 else (1 - prob_yes)
 
             end_date_str = raw.get("endDate") or raw.get("end_date_iso")
             end_date = None
@@ -146,7 +165,7 @@ class MarketScanner:
                     pass
 
             liquidity = float(raw.get("liquidityNum", 0) or raw.get("liquidity", 0) or 0)
-            volume = float(raw.get("volumeNum", 0) or raw.get("volume", 0) or 0)
+            volume = float(raw.get("volume24hr", 0) or raw.get("volume24hrClob", 0) or raw.get("volumeNum", 0) or 0)
             spread = float(raw.get("spread", 0) or 0)
 
             # Best bid/ask from outcomes

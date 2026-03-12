@@ -6,6 +6,9 @@ import os
 from dataclasses import dataclass, field
 from enum import Enum
 
+from dotenv import load_dotenv
+load_dotenv()
+
 
 class Environment(Enum):
     DEV = "dev"
@@ -56,7 +59,7 @@ class PolymarketConfig:
 @dataclass(frozen=True)
 class StrategyConfig:
     # Bankroll
-    initial_bankroll: float = float(os.getenv("INITIAL_BANKROLL", "1000.0"))
+    initial_bankroll: float = float(os.getenv("INITIAL_BANKROLL", "10.0"))
 
     # Micro-bet parameters
     min_bet_size: float = float(os.getenv("MIN_BET_SIZE", "0.25"))
@@ -64,14 +67,16 @@ class StrategyConfig:
     default_bet_size: float = float(os.getenv("DEFAULT_BET_SIZE", "0.50"))
 
     # Filters
-    max_probability: float = float(os.getenv("MAX_PROBABILITY", "0.02"))  # 2%
-    min_payout_multiple: float = float(os.getenv("MIN_PAYOUT_MULTIPLE", "50.0"))
-    min_liquidity_usd: float = float(os.getenv("MIN_LIQUIDITY_USD", "500.0"))
+    max_probability: float = float(os.getenv("MAX_PROBABILITY", "0.95"))
+    min_payout_multiple: float = float(os.getenv("MIN_PAYOUT_MULTIPLE", "1.0"))
+    min_liquidity_usd: float = float(os.getenv("MIN_LIQUIDITY_USD", "0.0"))
     min_ev_threshold: float = float(os.getenv("MIN_EV_THRESHOLD", "0.0"))
+    min_volume_usd: float = float(os.getenv("MIN_VOLUME_USD", "1000000.0"))
+    max_hours_to_expiry: float = float(os.getenv("MAX_HOURS_TO_EXPIRY", "24.0"))
 
     # Risk limits
-    max_exposure_per_market_pct: float = float(os.getenv("MAX_EXPOSURE_PER_MARKET_PCT", "0.005"))  # 0.5%
-    max_daily_exposure_pct: float = float(os.getenv("MAX_DAILY_EXPOSURE_PCT", "0.10"))  # 10%
+    max_exposure_per_market_pct: float = float(os.getenv("MAX_EXPOSURE_PER_MARKET_PCT", "0.15"))  # 15%
+    max_daily_exposure_pct: float = float(os.getenv("MAX_DAILY_EXPOSURE_PCT", "0.50"))  # 50%
     max_drawdown_pct: float = float(os.getenv("MAX_DRAWDOWN_PCT", "0.20"))  # 20%
     circuit_breaker_loss_pct: float = float(os.getenv("CIRCUIT_BREAKER_LOSS_PCT", "0.20"))
 
@@ -83,6 +88,7 @@ class AIConfig:
     openai_api_key: str = os.getenv("OPENAI_API_KEY", "")
     model: str = os.getenv("AI_MODEL", "claude-sonnet-4-20250514")
     news_api_key: str = os.getenv("NEWS_API_KEY", "")
+    serpapi_key: str = os.getenv("SERPAPI_KEY", "")
     max_tokens: int = int(os.getenv("AI_MAX_TOKENS", "2048"))
 
 

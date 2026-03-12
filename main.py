@@ -14,6 +14,9 @@ import signal
 import sys
 from datetime import datetime, timezone
 
+from dotenv import load_dotenv
+load_dotenv()
+
 import uvicorn
 
 from config.settings import get_config
@@ -64,11 +67,11 @@ async def run_bot(live: bool = False):
             pass
 
     # Start dashboard in background
-    dashboard_config = uvicorn.Config(dashboard_app, host="0.0.0.0", port=8080, log_level="warning")
+    dashboard_config = uvicorn.Config(dashboard_app, host="0.0.0.0", port=8888, log_level="warning")
     dashboard_server = uvicorn.Server(dashboard_config)
     dashboard_task = asyncio.create_task(dashboard_server.serve())
 
-    logging.info("Dashboard available at http://localhost:8080")
+    logging.info("Dashboard available at http://localhost:8888")
 
     # Run bot until stop signal
     try:
@@ -104,7 +107,7 @@ def run_backtest():
 
 def run_dashboard():
     """Start the monitoring dashboard standalone."""
-    uvicorn.run(dashboard_app, host="0.0.0.0", port=8080)
+    uvicorn.run(dashboard_app, host="0.0.0.0", port=8888)
 
 
 def main():
